@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>부력 안정성 시뮬레이션</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+    <style>
+        :root {
+            --primary: #0ea5e9;
+            --bg: #f8fafc;
+            --card: #ffffff;
+            --text: #1e293b;
+        }
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: 'Pretendard', -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            max-width: 900px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        #canvas-container {
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            background: var(--card);
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            overflow: hidden;
+        }
+        .controls {
+            background: var(--card);
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .label-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        label { font-weight: 600; font-size: 0.9rem; }
+        .value-display {
+            font-family: monospace;
+            background: #f1f5f9;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 0.85rem;
+        }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .buttons {
+            grid-column: 1 / -1;
+            display: flex;
+            gap: 12px;
+        }
+        button {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-start { background: #0ea5e9; color: white; }
+        .btn-reset { background: #e2e8f0; color: var(--text); }
+        .status-panel {
+            grid-column: 1 / -1;
+            padding: 15px;
+            background: #f0f9ff;
+            border-left: 4px solid #0ea5e9;
+            font-size: 0.9rem;
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2 style="text-align: center; margin-bottom: 5px;">세로형 물체의 부력 안정성 시뮬레이션</h2>
+    <p style="text-align: center; font-size: 0.9rem; color: #64748b; margin-top: 0;">잠긴 영역의 기하학적 중심(Centroid) 정밀 분석</p>
+    
+    <div id="canvas-container"></div>
+
+    <div class="controls">
+        <div class="control-group">
+            <div class="label-row">
+                <label>물체 무게 (잠김 정도)</label>
+                <span class="value-display" id="w-val">50</span>
+            </div>
+            <input type="range" id="massWeight" min="0" max="100" value="50">
+            <span style="font-size: 0.75rem; color: #64748b;">0: 수면 접촉 | 80: 수면과 윗면 일치 | 100: 침수</span>
+        </div>
+        
+        <div class="control-group">
+            <div class="label-row">
+                <label>무게 중심 높이 (바닥 기준)</label>
+                <span class="value-display" id="h-val">60</span>
+            </div>
+            <input type="range" id="cgHeight" min="10" max="180" value="60">
+            <span style="font-size: 0.75rem; color: #64748b;">선저로부터 KG (총 높이: 200)</span>
+        </div>
+
+        <div class="control-group">
+            <div class="label-row">
+                <label>초기 회전 각도</label>
+                <span class="value-display" id="a-val">10°</span>
+            </div>
+            <input type="range" id="initAngle" min="-60" max="60" value="10">
+        </div>
+
+        <div class="status-panel" id="status-text">
+            준비 완료. 중력(G)과 부력(B)의 방향 화살표가 표시됩니다.
+        </div>
+
+        <div class="buttons">
+            <button id="startBtn" class="btn-start">시뮬레이션 시작</button>
+            <button id="resetBtn" class="btn-reset">초기화</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let shipW = 100;     
+let shipH = 200;     
+let angle = 0;       
+let cgH = 60;        
+let densityValue = 50; 
+let isRunning = false;
+let vel = 0;
+let waterLevel;      
+
+function setup() {
+    const canvas = createCanvas(700, 650);
+    canvas.parent('canvas-container');
+    waterLevel = height / 2; 
+    
+    const hInput = document.getElementById('cgHeight');
+    const wInput = document.getElementById('massWeight');
+    const aInput = document.getElementById('initAngle');
+
+    hInput.oninput = (e) => { 
+        cgH = parseInt(e.target.value); 
+        document.getElementById('h-val').innerText = cgH; 
+        resetSim(); 
+    };
+    wInput.oninput = (e) => { 
+        densityValue = parseInt(e.target.value);
+        document.getElementById('w-val').innerText = densityValue; 
+        resetSim(); 
+    };
+    aInput.oninput = (e) => { 
+        angle = radians(e.target.value); 
+        document.getElementById('a-val').innerText = e.target.value + "°"; 
+        resetSim(); 
+    };
+    
+    document.getElementById('startBtn').onclick = () => isRunning = true;
+    document.getElementById('resetBtn').onclick = resetSim;
+
+    resetSim();
+}
+
+function resetSim() {
+    isRunning = false;
+    vel = 0;
+    angle = radians(document.getElementById('initAngle').value);
+}
+
+function draw() {
+    background(255);
+    
+    // 1. 수면 그리기
+    noStroke();
+    fill(186, 230, 253, 150);
+    rect(0, waterLevel, width, height - waterLevel);
+    stroke(14, 165, 233);
+    strokeWeight(1.5);
+    line(0, waterLevel, width, waterLevel);
+
+    // 2. 물리적 수직 위치 결정
+    let draft = (densityValue / 80) * shipH;
+    let shipCenterY = waterLevel - (shipH / 2) + draft;
+    let worldPivot = createVector(width/2, shipCenterY);
+
+    // 3. 잠긴 영역 계산
+    let p1 = createVector(-shipW/2, -shipH/2);
+    let p2 = createVector(shipW/2, -shipH/2);
+    let p3 = createVector(shipW/2, shipH/2);
+    let p4 = createVector(-shipW/2, shipH/2);
+    let points = [p1, p2, p3, p4];
+
+    let submergedPoints = [];
+    for (let i = 0; i < points.length; i++) {
+        let current = rotatePoint(points[i], angle).add(worldPivot);
+        let next = rotatePoint(points[(i + 1) % points.length], angle).add(worldPivot);
+        if (current.y >= waterLevel) submergedPoints.push(current);
+        if ((current.y < waterLevel && next.y >= waterLevel) || (current.y >= waterLevel && next.y < waterLevel)) {
+            let t = (waterLevel - current.y) / (next.y - current.y);
+            let intersectX = current.x + t * (next.x - current.x);
+            submergedPoints.push(createVector(intersectX, waterLevel));
+        }
+    }
+
+    // 부심(B) 계산
+    let bWorld = createVector(0, 0);
+    let area = 0;
+    if (submergedPoints.length > 2) {
+        for (let i = 0; i < submergedPoints.length; i++) {
+            let pI = submergedPoints[i];
+            let pNext = submergedPoints[(i + 1) % submergedPoints.length];
+            let cross = (pI.x * pNext.y - pNext.x * pI.y);
+            area += cross;
+            bWorld.x += (pI.x + pNext.x) * cross;
+            bWorld.y += (pI.y + pNext.y) * cross;
+        }
+        area /= 2;
+        bWorld.x /= (6 * area);
+        bWorld.y /= (6 * area);
+    }
+
+    // 4. 선체 시각화
+    push();
+    translate(worldPivot.x, worldPivot.y);
+    rotate(angle);
+    stroke(30, 64, 175);
+    strokeWeight(2);
+    fill(255, 255, 255, 180);
+    rect(-shipW/2, -shipH/2, shipW, shipH);
+    let gLocalY = (shipH / 2) - cgH; 
+    pop();
+
+    // 5. 잠긴 영역 강조
+    fill(14, 165, 233, 80);
+    noStroke();
+    beginShape();
+    for (let p of submergedPoints) vertex(p.x, p.y);
+    endShape(CLOSE);
+
+    // 6. 좌표 계산 및 힘의 화살표
+    let gWorldX = worldPivot.x + (0 * cos(angle) - gLocalY * sin(angle));
+    let gWorldY = worldPivot.y + (0 * sin(angle) + gLocalY * cos(angle));
+
+    // 중력 작용선 (점선)
+    stroke(220, 38, 38, 80);
+    drawingContext.setLineDash([5, 5]);
+    line(gWorldX, gWorldY - 50, gWorldX, gWorldY + 150);
+    drawingContext.setLineDash([]);
+
+    // 부력 작용선 (점선)
+    if (submergedPoints.length > 0) {
+        stroke(14, 165, 233, 80);
+        drawingContext.setLineDash([5, 5]);
+        line(bWorld.x, bWorld.y + 50, bWorld.x, bWorld.y - 350);
+        drawingContext.setLineDash([]);
+        
+        // --- 부력 화살표 (위쪽 방향) ---
+        drawArrow(bWorld.x, bWorld.y, bWorld.x, bWorld.y - 60, color(14, 165, 233));
+        
+        fill(14, 165, 233);
+        noStroke();
+        circle(bWorld.x, bWorld.y, 10);
+        fill(0);
+        textSize(12);
+        textAlign(LEFT);
+        text("B (부심)", bWorld.x + 12, bWorld.y + 4);
+    } else {
+        bWorld = createVector(gWorldX, gWorldY); 
+    }
+
+    // --- 중력 화살표 (아래쪽 방향) ---
+    drawArrow(gWorldX, gWorldY, gWorldX, gWorldY + 60, color(220, 38, 38));
+    
+    fill(220, 38, 38);
+    noStroke();
+    circle(gWorldX, gWorldY, 10);
+    fill(0);
+    text("G (중력)", gWorldX + 12, gWorldY + 4);
+
+    // 모멘트 팔 GZ
+    stroke(0);
+    strokeWeight(1.5);
+    line(gWorldX, gWorldY, bWorld.x, gWorldY);
+
+    // 7. 상태 및 물리
+    let status = document.getElementById('status-text');
+    let torqueArm = (bWorld.x - gWorldX); 
+    
+    if (abs(angle) < 0.005) {
+        status.innerText = "상태: 평형. 수직 정지 상태입니다.";
+        status.style.borderLeftColor = "#0ea5e9";
+    } else {
+        if (angle * torqueArm > 0) {
+            status.innerText = "상태: 안정. 복원 토크가 발생합니다.";
+            status.style.borderLeftColor = "#22c55e";
+        } else {
+            status.innerText = "상태: 불안정. 전복 토크가 발생합니다.";
+            status.style.borderLeftColor = "#ef4444";
+        }
+    }
+
+    if (isRunning) {
+        let damping = 0.985;
+        let torqueConst = 0.00004; 
+        vel -= torqueArm * torqueConst; 
+        vel *= damping;
+        angle += vel;
+        if (abs(angle) > HALF_PI * 0.98) {
+            angle = (angle > 0) ? HALF_PI : -HALF_PI;
+            vel = 0;
+            isRunning = false;
+        }
+    }
+
+    noStroke();
+    fill(80);
+    textSize(11);
+    text("• 빨간색 화살표: 중력 (G에서 아래로)", 20, 30);
+    text("• 파란색 화살표: 부력 (B에서 위로)", 20, 45);
+}
+
+// 화살표를 그리는 헬퍼 함수
+function drawArrow(x1, y1, x2, y2, clr) {
+    stroke(clr);
+    strokeWeight(3);
+    line(x1, y1, x2, y2);
+    
+    push();
+    translate(x2, y2);
+    let a = atan2(y1 - y2, x1 - x2);
+    rotate(a);
+    fill(clr);
+    noStroke();
+    let size = 8;
+    triangle(0, 0, size, size/2, size, -size/2);
+    pop();
+}
+
+function rotatePoint(p, a) {
+    let nx = p.x * cos(a) - p.y * sin(a);
+    let ny = p.x * sin(a) + p.y * cos(a);
+    return createVector(nx, ny);
+}
+</script>
+</body>
+</html>
